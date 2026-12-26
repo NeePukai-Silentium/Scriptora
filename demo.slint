@@ -9,7 +9,7 @@ component Typed inherits Rectangle {
     in property <float> done;
     in property <color> ink: Look.ink;
     width: words.preferred-width;
-    height: 26 * Look.unit;
+    height: root.size * 1.6 * Look.unit;
     Rectangle {
         x: 0;
         width: root.width * root.done;
@@ -18,9 +18,9 @@ component Typed inherits Rectangle {
     }
     Rectangle {
         x: root.width * root.done + 1px;
-        y: 4 * Look.unit;
+        y: (parent.height - self.height) / 2;
         width: 2 * Look.unit;
-        height: 18 * Look.unit;
+        height: root.size * 1.15 * Look.unit;
         background: Look.accent;
         visible: root.done > 0 && root.done < 1;
     }
@@ -63,20 +63,22 @@ export component Demo inherits Stage {
             visible: root.t < 10;
         }
 
-        // The title: as it is typed, then as it is read.
+        // The title is a title from its first letter, as in the program; its sign goes when the cursor leaves it.
         Typed {
             x: 34 * Look.unit;
-            y: 90 * Look.unit;
+            y: 84 * Look.unit;
             text: "# Поход в горы";
+            size: 27;
+            weight: 700;
             done: clamp((root.t - 0.6) / 1.4, 0, 1);
             opacity: 1 - Look.part(2.2, 2.5);
         }
         Label {
             x: 34 * Look.unit;
-            y: 86 * Look.unit;
-            height: 34 * Look.unit;
+            y: 84 * Look.unit;
+            height: 27 * 1.6 * Look.unit;
             text: "Поход в горы";
-            size: 25;
+            size: 27;
             font-weight: 700;
             opacity: Look.part(2.2, 2.5);
         }
@@ -156,5 +158,5 @@ export component Demo inherits Stage {
     Caption { from: 0.3; to: 5.6; text: "Оформление появляется по ходу письма"; }
     Caption { from: 5.7; to: 8.9; text: "Строки и абзацы переставляются с клавишей Alt"; }
     Caption { from: 9; to: 12.6; text: "Вкладку можно вынести в отдельное окно"; }
-    Caption { from: 12.8; to: 17.7; text: "После закрытия текст остаётся на месте, даже несохранённый"; }
+    Caption { from: 12.8; to: 17.7; text: "Несохранённый текст может вернуться при следующем запуске"; }
 }

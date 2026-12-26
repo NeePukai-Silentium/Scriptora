@@ -158,7 +158,8 @@ component StatusPart inherits Rectangle {
 
 export component MainWindow inherits Window {
     changed minimized => { Theme.minimized = self.minimized; }
-    title: "Scriptora";
+    // The taskbar and Alt+Tab tell the windows by their open tabs.
+    title: root.tabs[root.active].label != "" ? root.tabs[root.active].label : "Scriptora";
     no-frame: true;
     min-width: 560px;
     min-height: 360px;
@@ -262,7 +263,7 @@ export component MainWindow inherits Window {
     property <length> landing-x;
     // Where the tabs start in the window.
     out property <length> tabs-x: strip.absolute-position.x;
-    function drop-tab() {
+    public function drop-tab() {
         let from = root.carried-from;
         let out = root.carried-out;
         root.carried-from = -1;

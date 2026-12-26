@@ -17,7 +17,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, 
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GA_ROOT, GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetPropW, GetSystemMetrics, GetTopWindow,
-    GetWindow, GetWindowLongPtrW, GetWindowRect, HWND_TOP, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, PostMessageW, RegisterWindowMessageW,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, PostMessageW, RegisterWindowMessageW,
     SM_SWAPBUTTON, SW_HIDE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow, ULW_ALPHA,
     UpdateLayeredWindow, WM_EXITSIZEMOVE, WM_MOVING, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     WindowFromPoint,
@@ -38,6 +38,15 @@ pub fn cursor() -> (i32, i32) {
     // SAFETY: the point lives throughout the call.
     let _ = unsafe { GetCursorPos(&mut point) };
     (point.x, point.y)
+}
+
+/// The button of the mouse that carries is down. A left-handed mouse is asked for its buttons by their places.
+pub fn held() -> bool {
+    // SAFETY: plain questions.
+    unsafe {
+        let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        GetAsyncKeyState(button.0.into()) < 0
+    }
 }
 
 /// The window a tab gets when it is let go away from the headers, as it is outlined on the screen. Pixels.
@@ -184,7 +193,11 @@ impl Carrier {
             let above = above.filter(|&other| GetWindowLongPtrW(other, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0);
             self.above.set(above);
             if above.is_some() {
-                let _ = SetWindowPos(window, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                // HWND_TOP would leave it under the window with the keyboard. Above all and back down it comes out on
+                // top of the usual ones.
+                for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                    let _ = SetWindowPos(window, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                }
             }
         }
     }
@@ -273,14 +286,7 @@ type Told = Box<dyn Fn(Move)>;
 unsafe extern "system" fn moves(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, told: usize) -> LRESULT {
     let step = match message {
         WM_MOVING => Some(Move::Goes),
-        WM_EXITSIZEMOVE => {
-            // SAFETY: plain questions. The buttons of a left-handed mouse are asked for by their places.
-            let down = unsafe {
-                let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
-                GetAsyncKeyState(button.0.into()) < 0
-            };
-            Some(if down { Move::Undone } else { Move::LetGo })
-        }
+        WM_EXITSIZEMOVE => Some(if held() { Move::Undone } else { Move::LetGo }),
         _ => None,
     };
     if let Some(step) = step {
@@ -386,8 +392,8 @@ fn round(pixels: &mut [[u8; 4]], width: i32, height: i32) {
         let (x, y) = ((index as i32 % width) as f32 + 0.5, (index as i32 / width) as f32 + 0.5);
         let dx = x - x.clamp(radius, width as f32 - radius);
         let cover = (radius - dx.hypot(y - height as f32 / 2.0) + 0.5).clamp(0.0, 1.0);
-        for channel in 0..3 {
-            pixel[channel] = (pixel[channel] as f32 * cover) as u8;
+        for channel in &mut pixel[..3] {
+            *channel = (*channel as f32 * cover) as u8;
         }
         pixel[3] = (255.0 * cover) as u8;
     }

@@ -1910,7 +1910,7 @@ impl Editor {
     fn dash_fits(&self, before: &str) -> bool {
         let word = before.rsplit(char::is_whitespace).next().unwrap_or_default();
         !(before.contains("<!-") || word.contains("://") || word.contains("](") || word.starts_with("www."))
-            && (self.look != Look::Markdown || before.matches('`').count() % 2 == 0)
+            && (self.look != Look::Markdown || before.matches('`').count().is_multiple_of(2))
     }
 
     /// Types `text` over the selection.
@@ -3218,7 +3218,8 @@ mod tests {
         editor.release(true);
         assert!(editor.selection().0 > 14 && editor.selection().0 == editor.selection().1, "{:?}", editor.selection());
         editor.set_selection(4, 4);
-        editor.press(x, middle(&editor, 2), true, false);
+        // A little aside, or it is a double click.
+        editor.press(x + 8.0, middle(&editor, 2), true, false);
         editor.release(true);
         assert!(editor.selection().0 == 4 && editor.selection().1 > 14, "{:?}", editor.selection());
         // Carried and put back; then with Esc.

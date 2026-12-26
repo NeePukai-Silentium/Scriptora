@@ -82,10 +82,8 @@ pub fn list_enter(line: &str) -> Option<String> {
     } else if let Some(dot) = rest.find(['.', ')']).filter(|&dot| dot > 0 && dot <= 9 && rest[..dot].bytes().all(|b| b.is_ascii_digit()) && rest[dot + 1..].starts_with(' ')) {
         let number: u64 = rest[..dot].parse().unwrap_or(0);
         Some((format!("{}{} ", number + 1, &rest[dot..dot + 1]), &rest[dot + 2..]))
-    } else if let Some(after) = rest.strip_prefix("> ") {
-        Some(("> ".to_string(), after))
     } else {
-        None
+        rest.strip_prefix("> ").map(|after| ("> ".to_string(), after))
     };
     match mark {
         Some((_, after)) if after.trim().is_empty() => None,

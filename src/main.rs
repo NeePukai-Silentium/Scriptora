@@ -116,10 +116,7 @@ impl Settings {
         if let Some(path) = path
             && let Ok(bytes) = serde_json::to_vec_pretty(self)
         {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = silentium::files::atomic_write(path, &bytes);
+            let _ = silentium::files::keep(path, &bytes);
         }
     }
 }
@@ -379,10 +376,7 @@ impl Session {
     }
 
     fn write(&self, path: &Path) -> io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        silentium::files::atomic_write(path, &serde_json::to_vec(self)?)
+        silentium::files::keep(path, &serde_json::to_vec(self)?)
     }
 
     fn active(&self) -> &Document {
@@ -573,6 +567,7 @@ struct Workspace {
     settings: Option<PathBuf>,
     /// The tab carried out of the header, or the window carried by its only tab.
     carried: RefCell<Option<carry::Carrier>>,
+    carry_watch: Timer,
     roll_timer: Timer,
     torn_timer: Timer,
     tab_model: Rc<VecModel<Tab>>,
@@ -885,7 +880,7 @@ impl Workspace {
     }
 
     /// Asks for colors of the code; `now`: without waiting for more typing.
-    fn recolor(self: &Self, now: bool) {
+    fn recolor(&self, now: bool) {
         let Some(window) = self.ui.upgrade() else { return };
         let state = self.state.borrow();
         let doc = state.active();
@@ -1126,7 +1121,7 @@ impl Workspace {
     // ---- A tab carried out of the header ----
 
     /// `area`: the tab in the window, left, top, width, height; `grip`: where in it the mouse is. Logical pixels.
-    fn lift_tab(&self, area: [f32; 4], grip: (f32, f32)) {
+    fn lift_tab(self: &Rc<Self>, area: [f32; 4], grip: (f32, f32)) {
         let Some(window) = self.ui.upgrade() else { return };
         let (Some(hwnd), Some(notebook)) = (silentium::window::hwnd(window.window()), self.notebook()) else { return };
         let scale = window.window().scale_factor();
@@ -1148,6 +1143,24 @@ impl Workspace {
         let (header, width) = (pixels(theme.get_header_height()), area[2].round() as usize);
         let load = carry::Load::Tab(hold, &outline);
         self.carried.replace(carry::Carrier::lift(hwnd, notebook, header, width, area.map(pixels), (pixels(grip.0), pixels(grip.1)), load));
+        // Something may take the mouse from the window, and it would never hear that the tab is let go: it looks itself.
+        let (owner, up) = (Rc::downgrade(self), Cell::new(0));
+        self.carry_watch.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            let Some(workspace) = owner.upgrade() else { return };
+            if workspace.carried.borrow().is_none() {
+                workspace.carry_watch.stop();
+            } else if carry::held() {
+                up.set(0);
+                if let Some(carrier) = &*workspace.carried.borrow() {
+                    carrier.follow();
+                }
+            } else if up.replace(up.get() + 1) == 2 {
+                // The usual word of it would have come by now.
+                if let Some(window) = workspace.ui.upgrade() {
+                    window.invoke_drop_tab();
+                }
+            }
+        });
     }
 
     /// The only tab was taken: Windows moves the window with it, as by its header.
@@ -1977,7 +1990,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(feature = "dev"))]
     let snapshot: Option<()> = None;
     // A snapshot neither reads nor writes the session and settings of the real notebook.
-    let data = std::env::var_os("LOCALAPPDATA").filter(|_| snapshot.is_none()).map(|dir| PathBuf::from(dir).join("Silentium/Scriptora"));
+    let data = silentium::apps::data_folder(APP_NAME).filter(|_| snapshot.is_none());
     // A check of closing and starting again names a folder of its own.
     #[cfg(feature = "dev")]
     let data = std::env::var_os("SCRIPTORA_DATA").map(PathBuf::from).or(data);
@@ -2038,6 +2051,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ending: Cell::new(false),
         settings: settings_path.clone(),
         carried: RefCell::default(),
+        carry_watch: Timer::default(),
         roll_timer: Timer::default(),
         torn_timer: Timer::default(),
         tab_model: Rc::default(),
@@ -2385,12 +2399,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         owner.editor.borrow_mut().set_viewport(window.get_editor_width(), window.get_editor_height());
         owner.paint();
     });
-    #[cfg(feature = "dev")]
-    if let Some((mut headless, out)) = snapshot {
-        window.show()?;
-        headless.play(&out)?;
-        return Ok(());
-    }
     // The tabs are written (or let go) when the window closes: `close_window`.
     let owner = workspace.clone();
     update::watch(&window, include_str!("../silentium.toml"), "Scriptora", move |window, _| {
@@ -2403,6 +2411,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = window.hide();
         Some(Vec::new())
     });
+    #[cfg(feature = "dev")]
+    if let Some((mut headless, out)) = snapshot {
+        window.show()?;
+        headless.play(&out)?;
+        return Ok(());
+    }
     window.run()?;
     Settings::of(&window).save(settings_path.as_deref());
     keeper.save(window.window());
