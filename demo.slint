@@ -1,0 +1,160 @@
+import { Look, Stage, Caption, Label, FakeWindow, FakeText, Cursor, Key } from "demo-kit.slint";
+
+// Words that are being typed: they come out from under the cursor.
+component Typed inherits Rectangle {
+    in property <string> text;
+    in property <float> size: 16;
+    in property <float> weight: 400;
+    // 0..1
+    in property <float> done;
+    in property <color> ink: Look.ink;
+    width: words.preferred-width;
+    height: 26 * Look.unit;
+    Rectangle {
+        x: 0;
+        width: root.width * root.done;
+        clip: true;
+        words := Label { x: 0; height: parent.height; text: root.text; size: root.size; font-weight: root.weight; color: root.ink; }
+    }
+    Rectangle {
+        x: root.width * root.done + 1px;
+        y: 4 * Look.unit;
+        width: 2 * Look.unit;
+        height: 18 * Look.unit;
+        background: Look.accent;
+        visible: root.done > 0 && root.done < 1;
+    }
+}
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    width: 104 * Look.unit;
+    height: 26 * Look.unit;
+    border-radius: 7 * Look.unit;
+    background: root.current ? Look.active : Look.surface;
+    Label { width: parent.width; height: parent.height; horizontal-alignment: center; size: 13; text: root.text; color: root.current ? Look.ink : Look.muted; }
+}
+
+// A list is typed and takes shape, a line is carried to another place, a tab becomes a window of its own, and after a
+// restart it is all there.
+export component Demo inherits Stage {
+    seconds: 18;
+
+    property <float> t: Look.time;
+    // The third line becomes the first.
+    property <float> carried: Look.part(7, 7.9);
+    property <float> held: Look.during(6.5, 8.3);
+    property <float> apart: Look.part(10.4, 11.4);
+    property <float> shown: Look.during(0, 14.2) + Look.during(15, 17.7);
+
+    first := FakeWindow {
+        x: Look.mix(130, 36, root.apart);
+        y: 22 * Look.unit;
+        width: Look.mix(540, 420, root.apart);
+        height: 364 * Look.unit;
+        opacity: root.shown;
+        visible: self.opacity > 0;
+        Tab { x: 16 * Look.unit; y: 40 * Look.unit; text: "Поход"; current: true; }
+        Tab {
+            x: 126 * Look.unit;
+            y: 40 * Look.unit;
+            text: "Заметки";
+            visible: root.t < 10;
+        }
+
+        // The title: as it is typed, then as it is read.
+        Typed {
+            x: 34 * Look.unit;
+            y: 90 * Look.unit;
+            text: "# Поход в горы";
+            done: clamp((root.t - 0.6) / 1.4, 0, 1);
+            opacity: 1 - Look.part(2.2, 2.5);
+        }
+        Label {
+            x: 34 * Look.unit;
+            y: 86 * Look.unit;
+            height: 34 * Look.unit;
+            text: "Поход в горы";
+            size: 25;
+            font-weight: 700;
+            opacity: Look.part(2.2, 2.5);
+        }
+
+        for line[index] in ["Проверить палатку", "Купить билеты", "Скачать карту"]: Rectangle {
+            property <float> begins: 2.7 + index * 0.9;
+            property <bool> mine: index == 2;
+            x: 28 * Look.unit;
+            y: (138 + (self.mine ? 80 - 80 * root.carried : index * 40 + 40 * root.carried)) * Look.unit;
+            width: 300 * Look.unit;
+            height: 34 * Look.unit;
+            border-radius: 7 * Look.unit;
+            background: self.mine ? Look.accent.with-alpha(0.28 * root.held) : transparent;
+            Rectangle {
+                x: 10 * Look.unit;
+                width: 7 * Look.unit;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Look.accent;
+                opacity: Look.part(parent.begins, parent.begins + 0.15);
+            }
+            Typed {
+                x: 28 * Look.unit;
+                y: 4 * Look.unit;
+                text: line;
+                done: clamp((root.t - parent.begins - 0.1) / 0.7, 0, 1);
+            }
+        }
+        // Where the line will stand.
+        Rectangle {
+            x: 28 * Look.unit;
+            y: 135 * Look.unit;
+            width: 300 * Look.unit;
+            height: 2 * Look.unit;
+            background: Look.accent;
+            opacity: Look.during(7.2, 8.2);
+        }
+    }
+
+    second := FakeWindow {
+        x: Look.mix(420, 476, root.apart);
+        y: Look.mix(70, 52, root.apart);
+        width: 288 * Look.unit;
+        height: 270 * Look.unit;
+        opacity: min(root.shown, Look.part(10.2, 10.7));
+        visible: self.opacity > 0;
+        Tab { x: 16 * Look.unit; y: 40 * Look.unit; text: "Заметки"; current: true; }
+        FakeText { x: 24 * Look.unit; y: 92 * Look.unit; width: 236 * Look.unit; height: 120 * Look.unit; widths: [0.5, 1, 0.92, 0.7, 0, 0.96, 0.8]; }
+    }
+
+    // The tab on its way out.
+    Tab {
+        x: Look.mix(256, 436, Look.part(9.4, 10.4));
+        y: Look.mix(62, 110, Look.part(9.4, 10.4));
+        text: "Заметки";
+        current: true;
+        visible: root.t >= 9.3 && root.t < 10.4;
+    }
+    Key {
+        x: 706 * Look.unit;
+        y: 292 * Look.unit;
+        text: "Alt";
+        press: clamp(Look.during(6.2, 8.4), 0, 1);
+        opacity: Look.during(5.9, 8.8);
+        visible: self.opacity > 0;
+    }
+    Cursor {
+        property <float> to-tab: Look.part(8.4, 9.2);
+        property <float> out: Look.part(9.4, 10.4);
+        x: (420 - 80 * Look.part(5.7, 6.4) - 30 * self.to-tab + 180 * self.out) * Look.unit;
+        y: (330 - 74 * Look.part(5.7, 6.4) - 80 * root.carried - 100 * self.to-tab + 48 * self.out) * Look.unit;
+        press: max(Look.press(6.5), Look.press(8.2), Look.press(9.3), Look.press(10.5));
+        opacity: Look.during(5.5, 11.6);
+        visible: self.opacity > 0;
+    }
+
+    Caption { from: 0.3; to: 5.6; text: "Оформление появляется по ходу письма"; }
+    Caption { from: 5.7; to: 8.9; text: "Строки и абзацы переставляются с клавишей Alt"; }
+    Caption { from: 9; to: 12.6; text: "Вкладку можно вынести в отдельное окно"; }
+    Caption { from: 12.8; to: 17.7; text: "После закрытия текст остаётся на месте, даже несохранённый"; }
+}

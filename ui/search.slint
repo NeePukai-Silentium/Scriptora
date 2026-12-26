@@ -1,0 +1,181 @@
+import { Theme, Motion } from "../core/ui/theme.slint";
+import { Icons } from "../core/ui/icons.slint";
+import { IconButton } from "../core/ui/components/icon-button.slint";
+import { MutedText } from "../core/ui/components/label.slint";
+
+component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    out property <bool> has-focus: input.has-focus;
+    callback edited();
+    // Enter; with Shift — the other way.
+    callback accepted(bool);
+    callback escaped();
+    public function take() {
+        input.focus();
+        input.select-all();
+    }
+    horizontal-stretch: 1;
+    min-width: 0px;
+    clip: true;
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+    MutedText {
+        x: 0px;
+        width: parent.width;
+        height: parent.height;
+        visible: input.text == "";
+        text: root.placeholder;
+        overflow: elide;
+    }
+    input := TextInput {
+        width: parent.width;
+        height: parent.height;
+        single-line: true;
+        vertical-alignment: center;
+        color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+        selection-background-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y).with-alpha(0.4);
+        selection-foreground-color: self.color;
+        edited => { root.edited(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.escaped(); return accept; }
+            if event.text == Key.Return { root.accepted(event.modifiers.shift); return accept; }
+            reject
+        }
+    }
+}
+
+// The search of the text: a round button in the corner that is drawn out into a field. Every match is marked while the
+// words are typed; Enter goes to the next one, Shift+Enter to the one before. Left empty, it closes by itself.
+export component SearchBar inherits Rectangle {
+    // The widest it may get.
+    in property <length> room;
+    in property <string> count;
+    in property <bool> locked;
+    out property <bool> shown;
+    out property <bool> has-focus: words.has-focus || other.has-focus;
+    callback opened();
+    callback closed();
+    // The keyboard goes back to the text.
+    callback left();
+    callback look-for(string);
+    callback next(bool);
+    callback replace-all(string, string);
+
+    property <bool> replacing;
+    property <length> open-width: min(root.room, Theme.control-height * 11);
+
+    public function open(replacing: bool) {
+        if !root.shown {
+            root.shown = true;
+            root.opened();
+        }
+        root.replacing = replacing && !root.locked;
+        words.take();
+    }
+    function close() {
+        if root.shown {
+            root.shown = false;
+            root.replacing = false;
+            words.text = "";
+            root.closed();
+        }
+    }
+    public function escape() {
+        if words.text != "" {
+            words.text = "";
+            root.look-for("");
+        } else {
+            root.close();
+            root.left();
+        }
+    }
+    changed has-focus => {
+        if !root.has-focus && words.text == "" { root.close(); }
+    }
+
+    width: root.shown ? root.open-width : Theme.control-height;
+    height: root.replacing ? Theme.control-height * 2 + Theme.unit : Theme.control-height;
+    animate width, height { duration: Theme.anim; easing: Motion.easing; }
+    border-radius: Theme.control-height / 2;
+    clip: true;
+    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+    border-width: root.has-focus ? Theme.hairline : 0px;
+    border-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+
+    // Presses between the buttons don't reach the text under it.
+    TouchArea { }
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.open-width;
+        height: Theme.control-height;
+        padding-right: Theme.unit;
+        spacing: Theme.unit;
+        IconButton {
+            icon: Icons.search;
+            round: true;
+            clicked => { root.open(false); }
+        }
+        words := Field {
+            placeholder: "Найти";
+            edited => { root.look-for(self.text); }
+            accepted(back) => { root.next(back); }
+            escaped => { root.escape(); }
+        }
+        MutedText {
+            text: root.count;
+            font-size: Theme.font-size * 0.85;
+            vertical-alignment: center;
+        }
+        IconButton {
+            icon: Icons.arrow-right;
+            round: true;
+            enabled: words.text != "";
+            label: root.shown ? "Следующее совпадение (Enter)" : "";
+            clicked => { root.next(false); }
+        }
+        if !root.locked: IconButton {
+            icon: Icons.replace;
+            round: true;
+            active: root.replacing;
+            label: !root.shown ? "" : root.replacing ? "Скрыть замену" : "Заменить (Ctrl+H)";
+            clicked => {
+                root.replacing = !root.replacing;
+                if root.replacing && words.text != "" { other.take(); } else { words.take(); }
+            }
+        }
+        IconButton {
+            icon: Icons.x;
+            round: true;
+            clicked => {
+                root.close();
+                root.left();
+            }
+        }
+    }
+    HorizontalLayout {
+        x: 0px;
+        y: Theme.control-height + Theme.unit / 2;
+        width: root.open-width;
+        height: Theme.control-height;
+        visible: root.height > Theme.control-height;
+        padding-left: Theme.control-height + Theme.unit;
+        padding-right: Theme.unit;
+        spacing: Theme.unit;
+        other := Field {
+            placeholder: "Заменить на";
+            accepted(back) => { root.replace-all(words.text, self.text); }
+            escaped => { root.escape(); }
+        }
+        IconButton {
+            icon: Icons.check;
+            round: true;
+            enabled: words.text != "";
+            label: root.replacing ? "Заменить все (Enter)" : "";
+            clicked => { root.replace-all(words.text, other.text); }
+        }
+    }
+}

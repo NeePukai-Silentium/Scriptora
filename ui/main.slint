@@ -1,0 +1,1006 @@
+import { Theme, Palette, Accent, Motion } from "../core/ui/theme.slint";
+import { Icons } from "../core/ui/icons.slint";
+import { AppHeader } from "../core/ui/app-header.slint";
+import { WindowFrame } from "../core/ui/window-frame.slint";
+import { Button, ButtonKind } from "../core/ui/components/button.slint";
+import { IconButton } from "../core/ui/components/icon-button.slint";
+import { Icon } from "../core/ui/components/icon.slint";
+import { Dialog } from "../core/ui/components/dialog.slint";
+import { Segmented } from "../core/ui/components/segmented.slint";
+import { ScrollArea } from "../core/ui/components/scroll-area.slint";
+import { StepRow } from "../core/ui/components/step-row.slint";
+import { InlineName } from "../core/ui/components/inline-name.slint";
+import { CheckBox } from "../core/ui/components/checkbox.slint";
+import { MutedText } from "../core/ui/components/label.slint";
+import { Toast } from "../core/ui/components/toast.slint";
+import { TooltipLayer } from "../core/ui/components/tooltip.slint";
+import { HintArea } from "../core/ui/components/hint.slint";
+import { Contents, ContentsItem } from "../core/ui/components/contents.slint";
+import { PopupMenu, MenuEntry } from "../core/ui/components/context-menu.slint";
+import { ThemePicker, ThemeChoice, ThemeCard } from "../core/ui/components/theme-picker.slint";
+import { SettingsPage, SettingsCard, SettingsNote, SettingsChoice } from "../core/ui/components/settings-page.slint";
+import { Updates, UpdateState, UpdateOffer, UpdateCard } from "../core/ui/components/updates.slint";
+import { SearchBar } from "search.slint";
+
+export { Theme, Palette, Accent, Icons, ThemeChoice, ThemeCard, Updates, UpdateState }
+// `format`: 0 text, 1 Markdown, -1 another one, which the tab's menu doesn't switch; `saved`: it has a file.
+export struct Tab { label: string, index: int, dirty: bool, format: int, saved: bool }
+// What is open: plain text, Markdown, code.
+export enum Kind { plain, markdown, code }
+
+// A file of the window, as in the Windows 11 Notepad: its name, a dot while it isn't saved, ✕ under the mouse. Taken by the
+// mouse, it moves along the row and out of the header.
+component TabPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> dirty;
+    // The name is being edited in place.
+    in property <bool> renaming;
+    // Where in it the mouse took it.
+    out property <length> grip-x;
+    out property <length> grip-y;
+    callback picked();
+    callback close();
+    callback rename();
+    callback renamed(string);
+    callback rename-cancelled();
+    // The right button, window coordinates.
+    callback menu(length, length);
+    // How far along the row the mouse is from where it took it, and where in the window.
+    callback grabbed();
+    callback dragged(length, length, length);
+    callback dropped();
+    callback put-back();
+
+    width: row.preferred-width;
+    height: Theme.control-height;
+    border-radius: self.height / 2;
+    background: root.active ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-active : Theme.color.surface-active)
+        : touch.has-hover ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface-hover : Theme.color.surface-hover) : transparent;
+    animate background { duration: Theme.anim; easing: Motion.easing; }
+
+    touch := TouchArea {
+        property <length> taken-x;
+        property <length> taken-y;
+        property <bool> carried;
+        mouse-cursor: pointer;
+        clicked => { if !self.carried { root.picked(); } }
+        double-clicked => { if !self.carried { root.rename(); } }
+        moved => {
+            let x = self.absolute-position.x + self.mouse-x;
+            let y = self.absolute-position.y + self.mouse-y;
+            if self.pressed && !self.carried && (abs(x - self.taken-x) > Theme.unit * 2 || abs(y - self.taken-y) > Theme.unit * 4) {
+                self.carried = true;
+                root.grabbed();
+            }
+            if self.pressed && self.carried { root.dragged(x - self.taken-x, x, y); }
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                self.taken-x = self.absolute-position.x + self.mouse-x;
+                self.taken-y = self.absolute-position.y + self.mouse-y;
+                root.grip-x = self.mouse-x;
+                root.grip-y = self.mouse-y;
+                self.carried = false;
+            }
+            if self.carried && event.button == PointerEventButton.left && event.kind == PointerEventKind.up { root.dropped(); }
+            if self.carried && event.kind == PointerEventKind.cancel { root.put-back(); }
+            if event.button == PointerEventButton.middle && event.kind == PointerEventKind.up {
+                root.close();
+            }
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    row := HorizontalLayout {
+        padding-left: Theme.unit * 3;
+        padding-right: Theme.unit;
+        spacing: Theme.unit;
+        InlineName {
+            text: root.label;
+            editing: root.renaming;
+            widest: Theme.control-height * (root.renaming ? 9 : 5);
+            ink: root.active ? (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text)
+                : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text-muted : Theme.color.text-muted);
+            accepted(name) => { root.renamed(name); }
+            cancelled => { root.rename-cancelled(); }
+        }
+        // The dot and ✕ share one place: the pill keeps its width.
+        slot := Rectangle {
+            width: Theme.control-height * 0.75;
+            property <bool> hovered: touch.has-hover || closer.has-hover;
+            // Not saved: a dot, until the mouse comes for ✕.
+            property <bool> dot-shown: root.dirty && !self.hovered;
+            if slot.dot-shown: Rectangle {
+                width: Theme.unit * 2;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+            }
+            closer := IconButton {
+                size: Theme.control-height * 0.75;
+                icon-size: Theme.icon-size * 0.75;
+                icon: Icons.x;
+                opacity: !slot.dot-shown && (slot.hovered || root.active) ? 1 : 0;
+                clicked => { root.close(); }
+            }
+        }
+    }
+}
+
+// The place of a tab that is in the hand: where it was, or (`landing`) where it will stand.
+component TabOutline inherits Rectangle {
+    in property <bool> landing;
+    property <color> ink: root.landing ? Theme.accent-at(self.absolute-position.x, self.absolute-position.y) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+    height: Theme.control-height;
+    border-radius: self.height / 2;
+    border-width: Theme.hairline;
+    border-color: root.ink;
+    background: root.landing ? root.ink.with-alpha(0.12) : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface).with-alpha(0.5);
+}
+
+// One value of the status in the corner, its meaning under the mouse.
+component StatusPart inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    // A dot between it and the value before it.
+    in property <bool> follows: true;
+
+    width: value.preferred-width;
+    height: value.preferred-height + Theme.unit;
+    value := MutedText {
+        text: (root.follows ? " · " : "") + root.text;
+        font-size: Theme.font-size * 0.85;
+    }
+    HintArea { text: root.tip; }
+}
+
+export component MainWindow inherits Window {
+    changed minimized => { Theme.minimized = self.minimized; }
+    title: "Scriptora";
+    no-frame: true;
+    min-width: 560px;
+    min-height: 360px;
+    preferred-width: 980px;
+    preferred-height: 660px;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.font-size;
+    background: Theme.own-corners ? transparent : (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).bg : Theme.color.bg);
+
+    in property <[Tab]> tabs;
+    in property <int> active;
+    in property <Kind> kind;
+    in property <bool> locked;
+    in property <bool> external-change;
+    // «Save the changes?»: for the active tab, or for the whole window (then `confirm-window`).
+    in-out property <bool> confirm-close;
+    in-out property <bool> confirm-window;
+    in property <string> confirm-names;
+    in property <bool> confirm-many;
+    // The status in the corner.
+    in property <string> status-place;
+    in property <string> status-encoding;
+    in property <string> status-ending;
+    in property <string> status-words;
+    // The room the cursor's line keeps under itself, for the status, and over itself, for the buttons in the corners;
+    // the text starts under them. The contents have a margin of their own on the left.
+    out property <length> status-room: status-pill.height + Theme.unit * 4;
+    out property <length> head-room: Theme.control-height + Theme.unit * 3;
+    out property <length> side-room: root.has-contents ? Theme.unit * 15 : 0px;
+    property <bool> has-contents: root.markdown && root.toc.length > 1;
+    in property <string> toast;
+    in property <bool> toast-shown;
+    in property <bool> drop-hover;
+    // Markdown: 0 editing, 1 markup, 2 reading; code: 0 plain, 1 highlighted.
+    in property <int> mode;
+
+    // ---- The text: a picture drawn by the editor ----
+    in property <image> page;
+    in property <length> page-height;
+    // The editor scrolled by itself (it follows the cursor).
+    public function scroll-text(to: length) { area.scroll-y = -to; }
+    in property <length> caret-x;
+    in property <length> caret-y;
+    in property <length> caret-height;
+    in property <bool> caret-shown;
+    // Raised when the cursor moves: the caret shows at once instead of in the middle of a blink.
+    in property <int> caret-moved;
+    // The headings of a Markdown text and the section on screen.
+    in property <[ContentsItem]> toc;
+    in property <int> toc-current: -1;
+    // The size of the text's picture, for the first drawing, and where it is in the window.
+    out property <length> editor-width: area.visible-width;
+    out property <length> editor-height: area.visible-height;
+    out property <length> page-x: page-place.absolute-position.x;
+    out property <length> page-y: page-place.absolute-position.y;
+    // The keyboard writes in the text.
+    out property <bool> typing: editor-keys.has-focus && root.caret-shown && !root.settings-shown;
+    changed typing => { root.caret-placed(); }
+    // Alt is down. A block of the text the mouse can carry then: 0 none, 1 it is under the mouse, 2 it is in the hand.
+    in-out property <bool> alt-held;
+    in property <int> text-hold;
+    // The pressed wheel scrolls the text (reader.rs); where it was pressed.
+    in-out property <bool> rolling;
+    property <length> roll-x;
+    property <length> roll-y;
+
+    // ---- Settings ----
+    in-out property <bool> wrap: true;
+    in-out property <bool> numbers: true;
+    in-out property <float> zoom: 1;
+    in-out property <bool> keep-tabs;
+    // A file opened from Explorer: in a window of its own, not as a tab of the last one.
+    in-out property <bool> new-window;
+    in-out property <bool> settings-shown;
+
+    // ---- The menu of a tab and its new name ----
+    property <Tab> menu-tab;
+    property <bool> menu-shown;
+    property <length> menu-x;
+    property <length> menu-y;
+    property <MenuEntry> save-entry: { icon: Icons.floppy-disk, text: "Сохранить", trailing: "Ctrl+S" };
+    property <MenuEntry> rename-entry: { icon: Icons.pencil, text: "Переименовать", trailing: "F2" };
+    property <MenuEntry> folder-entry: { icon: Icons.folder-open, text: "Показать в папке" };
+    property <MenuEntry> convert-entry: { icon: Icons.refresh-cw, text: "Конвертировать", submenu: true };
+    property <[MenuEntry]> menu-entries: root.menu-tab.saved
+        ? (root.menu-tab.format < 0 ? [root.save-entry, root.rename-entry, root.folder-entry] : [root.save-entry, root.rename-entry, root.folder-entry, root.convert-entry])
+        : (root.menu-tab.format < 0 ? [root.save-entry, root.rename-entry] : [root.save-entry, root.rename-entry, root.convert-entry]);
+    // The formats beside «Конвертировать», which is the last one.
+    property <bool> convert-shown;
+    // The tab whose name is being edited.
+    property <int> renamed: -1;
+
+    // ---- A tab being carried to another place ----
+    property <int> carried-from: -1;
+    property <int> carried-to;
+    property <length> carried-x;
+    property <length> carried-width;
+    // It is out of the header: a picture of it goes with the mouse (carry.rs), its outline stays in its place.
+    property <bool> carried-out;
+    // Where the outline is in the row.
+    property <length> landing-x;
+    // Where the tabs start in the window.
+    out property <length> tabs-x: strip.absolute-position.x;
+    function drop-tab() {
+        let from = root.carried-from;
+        let out = root.carried-out;
+        root.carried-from = -1;
+        root.carried-out = false;
+        editor-keys.focus();
+        if from >= 0 && out { root.tab-dropped(from); } else if from >= 0 && from != root.carried-to { root.move-tab(from, root.carried-to); }
+    }
+    function put-tab-back() {
+        root.carried-from = -1;
+        if root.carried-out {
+            root.carried-out = false;
+            root.tab-lowered();
+        }
+    }
+    // Is the mouse out of the header: a little farther to leave it than to come back.
+    function off-header(x: length, y: length) -> bool {
+        let slack = root.carried-out ? 0px : Theme.unit * 3;
+        y < frame.margin - slack || y > frame.margin + Theme.header-height + slack || x < -slack || x > root.width + slack
+    }
+
+    // ---- A tab from another window over the header ----
+    in property <bool> guest-shown;
+    // The mouse, in the window.
+    in property <length> guest-x;
+    in property <length> guest-width;
+    // The others make room for it smoothly; they stand still when it is let go there.
+    in-out property <bool> guest-sliding;
+    property <length> guest-room: root.guest-shown ? root.guest-width + Theme.unit : 0px;
+    animate guest-room { duration: root.guest-sliding ? Theme.anim : 0ms; easing: Motion.easing; }
+    // Before which tab it would stand.
+    out property <int> guest-at;
+
+    // ---- Search ----
+    in property <string> search-count;
+
+    callback create-tab();
+    callback open-file();
+    callback save-file(bool);
+    callback activate(int);
+    callback next-tab();
+    callback close-tab();
+    // The tab closed last comes back.
+    callback reopen-tab();
+    callback move-tab(int, int);
+    // A tab left the header: where it is in the window, its width and height, where in it the mouse is. Then the mouse
+    // moves, the tab comes back, or it is let go.
+    callback tab-lifted(length, length, length, length, length, length);
+    callback tab-carried();
+    callback tab-lowered();
+    callback tab-dropped(int);
+    callback close-window();
+    // The answer to «save the changes?»: save or not.
+    callback confirm-answered(bool);
+    // `false`: the name can't be taken, a toast tells why.
+    callback rename-tab(int, string) -> bool;
+    callback format-tab(int, int);
+    callback show-in-folder(int);
+    // The only tab was taken by the mouse, as in `tab-lifted`: the window goes with it.
+    callback drag-window(length, length, length, length, length, length);
+    // The wheel was pressed over this place of the text.
+    callback roll(length, length);
+    callback change-mode(int);
+    callback search-opened();
+    callback search-closed();
+    callback look-for(string);
+    // `true`: the one before.
+    callback next-match(bool);
+    callback matches-counted();
+    callback replace-all(string, string);
+    callback minimize-window();
+    callback external-seen();
+    callback reload-external();
+    callback keep-external();
+    callback settings-changed();
+    callback highlighted();
+    callback theme-changed();
+    callback editor-resized(length, length);
+    callback editor-scrolled(length);
+    callback editor-key(string, bool, bool, bool) -> bool;
+    // The place, Shift, Ctrl, Alt.
+    callback editor-press(length, length, bool, bool, bool);
+    callback editor-drag(length, length);
+    // Every moment while the button is held: at the edge the text goes on by itself.
+    callback editor-drag-on();
+    // `false`: what was carried goes back.
+    callback editor-release(bool);
+    // The mouse is over this place with Alt held, or no longer.
+    callback editor-reach(length, length, bool);
+    // Is there a link at this place.
+    callback editor-link(length, length) -> bool;
+    // The place of the mouse and how far the wheel went.
+    callback editor-sideways(length, length, length) -> bool;
+    // The cursor of the text got or lost the keyboard.
+    callback caret-placed();
+    callback toc-picked(int);
+
+    property <bool> markdown: root.kind == Kind.markdown;
+    property <bool> code: root.kind == Kind.code;
+
+    // The editor draws with the theme's colors: it draws again when they change.
+    property <bool> watch-dark: Theme.dark;
+    property <color> watch-accent: Theme.accent;
+    property <color> watch-text: Theme.color.text;
+    property <color> watch-surface: Theme.color.surface;
+    property <string> watch-font: Theme.font-family;
+    property <length> watch-size: Theme.font-size;
+    changed watch-dark => { root.theme-changed(); }
+    changed watch-accent => { root.theme-changed(); }
+    changed watch-text => { root.theme-changed(); }
+    changed watch-surface => { root.theme-changed(); }
+    changed watch-font => { root.theme-changed(); }
+    changed watch-size => { root.theme-changed(); }
+    changed zoom => { root.theme-changed(); }
+    // Written down at once: the other windows look there, too.
+    changed wrap => { root.theme-changed(); root.settings-changed(); }
+    changed numbers => { root.theme-changed(); root.settings-changed(); }
+    changed keep-tabs => { root.settings-changed(); }
+    changed side-room => { root.theme-changed(); }
+
+    function shortcut(event: KeyEvent) -> bool {
+        // A question is open: nothing goes to the text behind it.
+        if root.confirm-close {
+            if event.text == Key.Escape { root.confirm-close = false; }
+            if event.text == Key.Return { root.confirm-answered(true); }
+            return true;
+        }
+        if root.menu-shown { root.menu-shown = false; if event.text == Key.Escape { return true; } }
+        // A tab is in the hand.
+        if root.carried-from >= 0 {
+            if event.text == Key.Escape { root.put-tab-back(); }
+            return true;
+        }
+        if event.text == Key.Escape {
+            if root.settings-shown { root.settings-shown = false; root.settings-changed(); editor-keys.focus(); return true; }
+            if search.shown { search.escape(); return true; }
+            return false;
+        }
+        if event.text == Key.F3 { root.next-match(event.modifiers.shift); return true; }
+        if event.text == Key.F2 { root.renamed = root.active; return true; }
+        if !event.modifiers.control { return false; }
+        if event.text == "s" || event.text == "S" || event.text == "ы" || event.text == "Ы" { root.save-file(event.modifiers.shift); return true; }
+        if event.text == "o" || event.text == "щ" { root.open-file(); return true; }
+        if event.text == "n" || event.text == "т" { root.create-tab(); return true; }
+        if event.text == "w" || event.text == "ц" { root.close-tab(); return true; }
+        if event.text == "t" || event.text == "T" || event.text == "е" || event.text == "Е" { root.reopen-tab(); return true; }
+        if event.text == "f" || event.text == "а" || event.text == "h" || event.text == "р" {
+            root.settings-shown = false;
+            search.open(event.text == "h" || event.text == "р");
+            return true;
+        }
+        if event.text == "e" || event.text == "у" {
+            if root.markdown { root.change-mode(mod(root.mode + 1, 3)); }
+            if root.code { root.change-mode(root.mode == 1 ? 0 : 1); }
+            return true;
+        }
+        if event.text == "=" || event.text == "+" { root.zoom = min(3, root.zoom + 0.1); root.settings-changed(); return true; }
+        if event.text == "-" { root.zoom = max(0.6, root.zoom - 0.1); root.settings-changed(); return true; }
+        if event.text == "0" { root.zoom = 1; root.settings-changed(); return true; }
+        if event.text == Key.Tab { root.next-tab(); return true; }
+        false
+    }
+
+    forward-focus: editor-keys;
+
+    frame := WindowFrame {
+        width: root.width;
+        height: root.height;
+        maximized: root.maximized;
+        keys := FocusScope {
+            width: frame.inner-width;
+            height: frame.inner-height;
+            key-pressed(event) => {
+                if root.shortcut(event) { return accept; }
+                reject
+            }
+
+            VerticalLayout {
+                AppHeader {
+                    maximized: root.maximized;
+                    settings-open: root.settings-shown;
+                    settings-clicked => {
+                        if root.settings-shown { root.settings-changed(); }
+                        root.settings-shown = !root.settings-shown;
+                        // The hidden text can't hear the keys.
+                        if root.settings-shown { keys.focus(); } else { editor-keys.focus(); }
+                    }
+                    minimize => { root.minimize-window(); }
+                    toggle-maximize => { root.maximized = !root.maximized; }
+                    close => { root.close-window(); }
+                    empty-pressed => { if root.renamed >= 0 { editor-keys.focus(); } }
+                    HorizontalLayout {
+                        // The window is moved by the empty places left and right of the tabs, each as wide as a button.
+                        padding-left: Theme.control-height;
+                        spacing: Theme.unit * 2;
+                        // As wide as its tabs; when they don't fit, triangles at its ends and the wheel move it.
+                        strip := StepRow {
+                            horizontal-stretch: 0;
+                            property <length> row-width: tab-row.preferred-width + root.guest-room;
+                            min-width: min(Theme.control-height * 4, self.row-width);
+                            preferred-width: self.row-width;
+                            max-width: self.row-width;
+                            content-width: self.row-width;
+                            if root.guest-shown || root.carried-from >= 0: TabOutline {
+                                x: root.landing-x;
+                                y: (parent.height - self.height) / 2;
+                                width: root.guest-shown ? root.guest-width : root.carried-width;
+                                landing: !root.carried-out;
+                            }
+                            tab-row := HorizontalLayout {
+                                spacing: Theme.unit;
+                                alignment: start;
+                                for tab[index] in root.tabs: place := Rectangle {
+                                    // The tab that becomes the active one comes into view and stays there in a narrower row.
+                                    property <length> right-edge: tab.index == root.active ? self.x + self.width : -1px;
+                                    property <length> room: strip.visible-width;
+                                    changed right-edge => {
+                                        if self.right-edge >= 0px { strip.reveal(self.x, self.width); }
+                                    }
+                                    changed room => {
+                                        if self.right-edge >= 0px { strip.reveal(self.x, self.width); }
+                                    }
+                                    init => {
+                                        if self.right-edge >= 0px { strip.reveal(self.x, self.width); }
+                                    }
+                                    // A tab carried past the middle of this one: it makes room.
+                                    property <bool> carried: index == root.carried-from;
+                                    property <bool> passed: root.carried-from >= 0 && !self.carried && !root.carried-out
+                                        && (index > root.carried-from ? root.carried-x + root.carried-width > self.x + self.width / 2
+                                            : root.carried-x < self.x + self.width / 2);
+                                    changed passed => {
+                                        if root.carried-from >= 0 { root.carried-to += (index > root.carried-from) == self.passed ? 1 : -1; }
+                                    }
+                                    property <length> aside: root.guest-shown ? (self.before-guest ? 0px : root.guest-width + Theme.unit)
+                                        : !self.passed ? 0px : (index > root.carried-from ? -1 : 1) * (root.carried-width + Theme.unit);
+                                    animate aside { duration: root.carried-from >= 0 || root.guest-sliding ? Theme.anim : 0ms; easing: Motion.easing; }
+                                    // A tab of another window past the middle of this one stands after it.
+                                    property <bool> before-guest: root.guest-shown && root.guest-x > self.absolute-position.x + self.width / 2;
+                                    changed before-guest => { root.guest-at += self.before-guest ? 1 : -1; }
+                                    property <bool> guest-after: root.guest-at == root.tabs.length && index == root.tabs.length - 1;
+                                    // The outline of the tab in the hand is here, or below zero: not at this one.
+                                    property <bool> lands: root.guest-shown ? index == root.guest-at || self.guest-after
+                                        : root.carried-from >= 0 && index == root.carried-to;
+                                    property <length> landing: !self.lands ? -1px
+                                        : root.guest-shown ? (self.guest-after ? self.x + self.width + Theme.unit : self.x)
+                                        : index > root.carried-from ? self.x + self.width - root.carried-width : self.x;
+                                    changed landing => {
+                                        if self.landing >= 0px { root.landing-x = self.landing; }
+                                    }
+                                    width: pill.width;
+                                    pill := TabPill {
+                                        x: place.carried ? root.carried-x - place.x : place.aside;
+                                        y: (parent.height - self.height) / 2;
+                                        opacity: place.carried && root.carried-out ? 0 : 1;
+                                        label: tab.label;
+                                        dirty: tab.dirty;
+                                        active: tab.index == root.active;
+                                        renaming: tab.index == root.renamed;
+                                        picked => {
+                                            root.settings-shown = false;
+                                            root.activate(tab.index);
+                                            editor-keys.focus();
+                                        }
+                                        close => {
+                                            root.activate(tab.index);
+                                            root.close-tab();
+                                        }
+                                        rename => { root.renamed = tab.index; }
+                                        renamed(name) => {
+                                            if root.rename-tab(tab.index, name) {
+                                                root.renamed = -1;
+                                                editor-keys.focus();
+                                            }
+                                        }
+                                        rename-cancelled => {
+                                            root.renamed = -1;
+                                            if !search.has-focus { editor-keys.focus(); }
+                                        }
+                                        menu(x, y) => {
+                                            root.menu-tab = tab;
+                                            root.menu-x = x;
+                                            root.menu-y = y;
+                                            root.convert-shown = false;
+                                            root.menu-shown = true;
+                                        }
+                                        grabbed => {
+                                            if root.tabs.length == 1 {
+                                                root.drag-window(self.absolute-position.x, self.absolute-position.y, self.width, self.height, self.grip-x, self.grip-y);
+                                                return;
+                                            }
+                                            root.settings-shown = false;
+                                            root.guest-sliding = false;
+                                            root.landing-x = place.x;
+                                            root.activate(tab.index);
+                                            root.carried-width = place.width;
+                                            root.carried-x = place.x;
+                                            root.carried-to = index;
+                                            root.carried-from = index;
+                                        }
+                                        dragged(by, x, y) => {
+                                            if root.carried-from < 0 { return; }
+                                            if root.off-header(x, y) != root.carried-out {
+                                                root.carried-out = !root.carried-out;
+                                                if root.carried-out {
+                                                    root.tab-lifted(self.absolute-position.x, self.absolute-position.y, self.width, self.height, self.grip-x, self.grip-y);
+                                                } else {
+                                                    root.tab-lowered();
+                                                }
+                                            }
+                                            if root.carried-out { root.tab-carried(); }
+                                            root.carried-x = clamp(place.x + by, 0px, tab-row.preferred-width - place.width);
+                                        }
+                                        dropped => { root.drop-tab(); }
+                                        put-back => { root.put-tab-back(); }
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                icon: Icons.plus;
+                                clicked => { root.create-tab(); }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-width: Theme.control-height;
+                        }
+                    }
+                }
+
+                content := Rectangle {
+                    vertical-stretch: 1;
+
+                    SettingsPage {
+                        active: root.settings-shown;
+                        width: parent.width;
+                        height: parent.height;
+                        SettingsCard {
+                            title: "Тема";
+                            ThemePicker {
+                                app-name: "Scriptora";
+                                card-width: Theme.unit * 40;
+                            }
+                        }
+                        SettingsCard {
+                            title: "Текст";
+                            CheckBox { text: "Переносить длинные строки"; checked <=> root.wrap; }
+                            CheckBox { text: "Номера строк у кода"; checked <=> root.numbers; }
+                            SettingsNote { text: "Масштаб текста: Ctrl + колёсико или Ctrl + «+» / «−», Ctrl+0 — обычный"; }
+                        }
+                        UpdateCard { app-name: "Scriptora"; }
+                        SettingsCard {
+                            title: "Файлы";
+                            SettingsChoice {
+                                text: "Открывать новые файлы";
+                                first: "в новой вкладке";
+                                second: "в новом окне";
+                                on: root.new-window;
+                                toggled => {
+                                    root.new-window = !root.new-window;
+                                    root.settings-changed();
+                                }
+                            }
+                        }
+                        SettingsCard {
+                            title: "Закрытие и следующий запуск";
+                            CheckBox { text: "Возвращать вкладки при следующем запуске"; checked <=> root.keep-tabs; }
+                            SettingsNote {
+                                text: root.keep-tabs ? "Окно закрывается без вопросов. При следующем запуске все вкладки вернутся вместе с текстом, который вы не сохранили в файл."
+                                    : "Перед закрытием Scriptora спросит, сохранить ли изменённые файлы. Следующий запуск начнётся с пустой вкладки.";
+                            }
+                            SettingsNote { text: "Если компьютер выключится или программа закроется из-за сбоя, вкладки и текст вернутся при любом выборе."; }
+                        }
+                    }
+
+                    text-page := Rectangle {
+                        opacity: root.settings-shown ? 0 : 1;
+                        visible: self.opacity > 0;
+                        animate opacity { duration: Theme.anim; easing: Motion.easing; }
+
+                        area := ScrollArea {
+                            width: parent.width;
+                            height: parent.height;
+                            snap-scroll-to-pixels: true;
+                            content-height: max(root.page-height, self.height);
+                            // The picture stays in the window; the editor draws what is scrolled to.
+                            property <length> shown-scroll: -round(self.scroll-y / Theme.pixel) * Theme.pixel;
+                            changed shown-scroll => { root.editor-scrolled(self.shown-scroll); }
+                            changed visible-width => { root.editor-resized(self.visible-width, self.visible-height); }
+                            changed visible-height => { root.editor-resized(self.visible-width, self.visible-height); }
+
+                            page-place := Rectangle {
+                                x: 0px;
+                                y: area.shown-scroll;
+                                width: area.visible-width;
+                                height: area.visible-height;
+                                Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.page;
+                                    image-fit: fill;
+                                    image-rendering: pixelated;
+                                }
+                                caret := Rectangle {
+                                    property <bool> blink: true;
+                                    x: root.caret-x - self.width / 2;
+                                    y: root.caret-y;
+                                    width: max(Theme.pixel * 2, Theme.hairline * 1.5);
+                                    height: root.caret-height;
+                                    visible: root.caret-shown && editor-keys.has-focus && self.blink && !root.settings-shown;
+                                    background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+                                }
+                                Timer {
+                                    interval: 530ms;
+                                    running: root.caret-shown && editor-keys.has-focus;
+                                    triggered => { caret.blink = !caret.blink; }
+                                }
+                                editor-keys := FocusScope {
+                                    property <int> moved: root.caret-moved;
+                                    changed moved => { caret.blink = true; }
+                                    key-pressed(event) => {
+                                        if root.rolling {
+                                            root.rolling = false;
+                                            return accept;
+                                        }
+                                        if event.text != Key.Alt { pointer.used = false; }
+                                        if root.shortcut(event) { return accept; }
+                                        caret.blink = true;
+                                        if root.editor-key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) { return accept; }
+                                        reject
+                                    }
+                                    Timer {
+                                        interval: 16ms;
+                                        running: pointer.pressed;
+                                        triggered => { root.editor-drag-on(); }
+                                    }
+                                    pointer := TouchArea {
+                                        // Ctrl is held over a link: a click opens it.
+                                        property <bool> on-link;
+                                        // Moved since the last key: Alt is held for the mouse, not for a key.
+                                        property <bool> used;
+                                        property <bool> reaches: root.alt-held && self.used && self.has-hover;
+                                        changed reaches => { root.editor-reach(self.mouse-x, self.mouse-y, self.reaches); }
+                                        mouse-cursor: root.rolling ? MouseCursor.ns-resize : root.text-hold == 2 ? MouseCursor.grabbing : root.text-hold == 1 ? MouseCursor.grab
+                                            : self.on-link ? MouseCursor.pointer : MouseCursor.text;
+                                        pointer-event(event) => {
+                                            if event.kind == PointerEventKind.move {
+                                                self.used = true;
+                                                root.alt-held = event.modifiers.alt && !event.modifiers.control;
+                                                if self.reaches && !self.pressed { root.editor-reach(self.mouse-x, self.mouse-y, true); }
+                                                self.on-link = event.modifiers.control && !self.pressed && root.editor-link(self.mouse-x, self.mouse-y);
+                                            }
+                                            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                                                editor-keys.focus();
+                                                root.editor-press(self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, event.modifiers.alt && !event.modifiers.control);
+                                            }
+                                            if event.button == PointerEventButton.middle && event.kind == PointerEventKind.down && !self.pressed && root.page-height > area.visible-height {
+                                                editor-keys.focus();
+                                                root.roll-x = self.absolute-position.x + self.mouse-x;
+                                                root.roll-y = self.absolute-position.y + self.mouse-y;
+                                                root.rolling = true;
+                                                root.roll(self.mouse-x, self.mouse-y);
+                                            }
+                                            if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                                                root.editor-release(true);
+                                            }
+                                            if event.kind == PointerEventKind.cancel { root.editor-release(false); }
+                                        }
+                                        moved => {
+                                            if self.pressed { root.editor-drag(self.mouse-x, self.mouse-y); }
+                                        }
+                                        scroll-event(event) => {
+                                            if event.modifiers.control {
+                                                // A notch of the wheel is 60 px and a tenth of the size.
+                                                root.zoom = clamp(root.zoom + event.delta-y / 60px * 0.1, 0.6, 3);
+                                                return accept;
+                                            }
+                                            let across = event.modifiers.shift && event.delta-x == 0 ? event.delta-y : event.delta-x;
+                                            if across != 0 && root.editor-sideways(self.mouse-x, self.mouse-y, across) { return accept; }
+                                            reject
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // The headings of a Markdown text: in its left margin, clear of the switch in the corner. They come
+                        // out when the mouse is anywhere beside them, well above and below too.
+                        if root.has-contents: contents := Contents {
+                            property <length> reach: Theme.unit * 20;
+                            x: Theme.unit * 3;
+                            y: (parent.height - self.height) / 2;
+                            near: pointer.has-hover && !pointer.pressed && pointer.mouse-x < self.x + self.width + Theme.unit * 3
+                                && pointer.mouse-y > self.y - self.reach && pointer.mouse-y < self.y + self.height + self.reach;
+                            available-height: max(0px, parent.height - (root.head-room + Theme.unit * 2) * 2);
+                            max-title-width: min(Theme.control-height * 9, area.visible-width / 2);
+                            items: root.toc;
+                            active: root.toc-current;
+                            picked(index) => {
+                                root.toc-picked(index);
+                                editor-keys.focus();
+                            }
+                        }
+
+                        // Where the cursor is, the encoding, the line ends: small, in the corner.
+                        status-pill := Rectangle {
+                            x: area.visible-width - self.width - Theme.unit * 2;
+                            y: parent.height - self.height - Theme.unit * 2;
+                            width: status-row.preferred-width;
+                            height: status-row.preferred-height;
+                            border-radius: self.height / 2;
+                            background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).bg : Theme.color.bg).with-alpha(0.85);
+                            status-row := HorizontalLayout {
+                                padding-left: Theme.unit * 2;
+                                padding-right: Theme.unit * 2;
+                                StatusPart { text: root.status-place; tip: "Позиция курсора"; follows: false; }
+                                StatusPart { text: root.status-encoding; tip: "Кодировка файла"; }
+                                StatusPart { text: root.status-ending; tip: "Конец строк"; }
+                                if root.status-words != "": StatusPart { text: root.status-words; tip: "Количество слов"; }
+                            }
+                        }
+
+                        // How a Markdown text is shown: in the left corner. Code has its numbers there, so its switch is
+                        // beside the search.
+                        if root.markdown: Segmented {
+                            x: Theme.unit * 3;
+                            y: Theme.unit * 1.5;
+                            items: [
+                                { icon: Icons.type, tip: "Редактирование (Ctrl+E)" },
+                                { icon: Icons.code, tip: "Разметка (Ctrl+E)" },
+                                { icon: Icons.book-open, tip: "Чтение (Ctrl+E)" }
+                            ];
+                            selected: root.mode;
+                            changed(index) => {
+                                root.change-mode(index);
+                                editor-keys.focus();
+                            }
+                        }
+                        if root.code: Segmented {
+                            x: search.x - self.width - Theme.unit * 2;
+                            y: Theme.unit * 1.5;
+                            items: [
+                                { icon: Icons.file-text, tip: "Простой текст (Ctrl+E)" },
+                                { icon: Icons.braces, tip: "С подсветкой (Ctrl+E)" }
+                            ];
+                            selected: root.mode;
+                            changed(index) => {
+                                root.change-mode(index);
+                                editor-keys.focus();
+                            }
+                        }
+                        search := SearchBar {
+                            x: area.visible-width - self.width - Theme.unit * 2;
+                            y: Theme.unit * 1.5;
+                            room: area.visible-width - Theme.control-height * 4.5;
+                            count: root.search-count;
+                            locked: root.locked;
+                            opened => { root.search-opened(); }
+                            closed => { root.search-closed(); }
+                            left => { editor-keys.focus(); }
+                            look-for(text) => { root.look-for(text); }
+                            next(back) => { root.next-match(back); }
+                            replace-all(text, other) => { root.replace-all(text, other); }
+                        }
+                    }
+
+                    // The file was changed by another program while there are edits here.
+                    Rectangle {
+                        width: min(parent.width - Theme.unit * 8, changed-row.preferred-width);
+                        height: changed-row.preferred-height;
+                        x: (parent.width - self.width) / 2;
+                        y: Theme.unit * 2;
+                        opacity: root.external-change ? 1 : 0;
+                        visible: self.opacity > 0;
+                        animate opacity { duration: Theme.anim; easing: Motion.easing; }
+                        border-radius: Theme.radius;
+                        background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+                        border-width: Theme.hairline;
+                        border-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+                        TouchArea { }
+                        changed-row := HorizontalLayout {
+                            padding: Theme.unit * 2;
+                            padding-left: Theme.unit * 4;
+                            spacing: Theme.unit * 2;
+                            Text {
+                                text: "Файл изменён другой программой";
+                                vertical-alignment: center;
+                                color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).text : Theme.color.text);
+                            }
+                            Button { text: "Загрузить заново"; clicked => { root.reload-external(); } }
+                            Button { text: "Оставить моё"; enabled: !root.locked; clicked => { root.keep-external(); } }
+                        }
+                    }
+
+                    UpdateOffer {
+                        x: (parent.width - self.width) / 2;
+                        y: Theme.unit * 2 + (root.external-change ? Theme.control-height + Theme.unit * 6 : 0px);
+                        available-width: parent.width - Theme.unit * 8;
+                    }
+
+                    // A file dragged over the window.
+                    Rectangle {
+                        visible: root.drop-hover;
+                        border-radius: Theme.radius;
+                        border-width: Theme.hairline * 2;
+                        border-color: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+                        background: self.border-color.with-alpha(0.06);
+                    }
+
+                    Toast {
+                        x: (parent.width - self.width) / 2;
+                        width: min(parent.width - Theme.unit * 8, self.text-width + Theme.unit * 8);
+                        height: Theme.control-height + Theme.unit * 2;
+                        property <length> animated-y: parent.height - self.height - Theme.unit * 8 + (root.toast-shown ? 0 : Theme.unit * 4);
+                        y: Motion.position(self.animated-y, parent.absolute-position.y);
+                        opacity: root.toast-shown ? 1 : 0;
+                        visible: self.opacity > 0;
+                        animate animated-y, opacity { duration: Theme.anim; easing: Motion.easing; }
+                        text: root.toast;
+                    }
+                }
+            }
+
+            // The text goes by itself: a click or the wheel ends it.
+            if root.rolling: TouchArea {
+                mouse-cursor: ns-resize;
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down { root.rolling = false; }
+                }
+                scroll-event(event) => {
+                    root.rolling = false;
+                    accept
+                }
+                Rectangle {
+                    x: root.roll-x - parent.absolute-position.x - self.width / 2;
+                    y: root.roll-y - parent.absolute-position.y - self.height / 2;
+                    width: Theme.control-height;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).surface : Theme.color.surface);
+                    border-width: Theme.hairline;
+                    border-color: (Theme.switching ? Theme.at(self.absolute-position.x, self.absolute-position.y).border : Theme.color.border);
+                    for up in [true, false]: Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: up ? Theme.unit * 0.5 : parent.height - self.height - Theme.unit * 0.5;
+                        width: Theme.icon-size * 0.75;
+                        height: self.width;
+                        source: up ? Icons.chevron-up : Icons.chevron-down;
+                    }
+                    Rectangle {
+                        width: Theme.unit;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: Theme.accent-at(self.absolute-position.x, self.absolute-position.y);
+                    }
+                }
+            }
+
+            if root.menu-shown: TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down { root.menu-shown = false; }
+                }
+            }
+            menu := PopupMenu {
+                // A pixel off the mouse: hidden, a menu still takes a press exactly at its corner.
+                x: max(Theme.unit * 2, min(root.menu-x - frame.margin + 1px, parent.width - self.width - Theme.unit * 2));
+                y: max(Theme.unit * 2, min(root.menu-y - frame.margin + 1px, parent.height - self.height - Theme.unit * 2));
+                available-width: max(0px, parent.width - Theme.unit * 4);
+                available-height: max(0px, parent.height - Theme.unit * 4);
+                shown: root.menu-shown;
+                entries: root.menu-entries;
+                highlighted: root.convert-shown ? root.menu-entries.length - 1 : -1;
+                scrolled => { root.convert-shown = false; }
+                hovered(index, row-y) => {
+                    formats.row-y = row-y;
+                    root.convert-shown = root.menu-entries[index].submenu;
+                }
+                activated(index) => {
+                    if root.menu-entries[index].submenu {
+                        root.convert-shown = true;
+                        return;
+                    }
+                    root.menu-shown = false;
+                    if index == 0 {
+                        root.activate(root.menu-tab.index);
+                        root.save-file(false);
+                    } else if index == 1 {
+                        root.renamed = root.menu-tab.index;
+                    } else {
+                        root.show-in-folder(root.menu-tab.index);
+                    }
+                }
+            }
+            formats := PopupMenu {
+                property <length> row-y;
+                x: menu.x + menu.width - Theme.unit + self.width > parent.width ? max(0px, menu.x - self.width + Theme.unit) : menu.x + menu.width - Theme.unit;
+                y: max(Theme.unit * 2, min(menu.y + self.row-y - Theme.unit, parent.height - self.height - Theme.unit * 2));
+                list-width: Theme.control-height * 6;
+                available-width: menu.available-width;
+                available-height: menu.available-height;
+                shown: root.menu-shown && root.convert-shown;
+                check-space: true;
+                entries: [
+                    { text: "Текст (.txt)", checked: root.menu-tab.format == 0 },
+                    { text: "Markdown (.md)", checked: root.menu-tab.format == 1 },
+                ];
+                activated(index) => {
+                    root.menu-shown = false;
+                    root.format-tab(root.menu-tab.index, index);
+                }
+            }
+
+            Dialog {
+                width: parent.width;
+                height: parent.height;
+                shown: root.confirm-close;
+                title: root.confirm-many ? "Сохранить изменения в файлах?" : "Сохранить изменения?";
+                dismissed => { root.confirm-close = false; }
+                MutedText {
+                    text: root.confirm-names;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.unit * 2;
+                    alignment: end;
+                    Button { text: "Отмена"; clicked => { root.confirm-close = false; } }
+                    Button { kind: ButtonKind.danger; text: "Не сохранять"; clicked => { root.confirm-answered(false); } }
+                    Button { kind: ButtonKind.primary; text: root.confirm-many ? "Сохранить все" : "Сохранить"; clicked => { root.confirm-answered(true); } }
+                }
+            }
+
+            TooltipLayer {
+                width: parent.width;
+                height: parent.height;
+                origin-x: frame.margin;
+                origin-y: frame.margin;
+            }
+        }
+    }
+}
